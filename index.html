@@ -329,6 +329,7 @@
         <div class="error-copy">可能只是網路或勤務系統打了個盹。點一下恐龍讓牠跳一跳，等一下再試就好。</div>
         <button class="retry" type="button" onclick="loadData(true)">再試一次</button>
         <div class="tiny" id="errorUpdated"></div>
+        <div id="errorDiagnostic" class="tiny" role="status" style="font-size:11px; overflow-wrap:anywhere;" hidden></div>
       </div>
     </section>
   </main>
@@ -383,7 +384,7 @@
       if (busy) return;
       if (!familyKey) { showKey(); return; }
       if (WORKER_URL.includes('YOUR-SUBDOMAIN')) {
-        showError('尚未設定 Cloudflare Worker 網址');
+        showError('尚未設定 Cloudflare Worker 網址','網頁設定：WORKER_URL_MISSING');
         return;
       }
       busy = true;
@@ -405,17 +406,25 @@
           showKey('通行碼不正確，請重新輸入。');
           return;
         }
-        const data = await response.json();
+        let data;
+        try {
+          data = await response.json();
+        } catch (_) {
+          if (familyKey === requestKey) showError('', 'HTTP ' + response.status + ' · INVALID_JSON');
+          return;
+        }
         if (familyKey !== requestKey) return;
-        if (!response.ok || data.ok !== true) {
-          showError(data && data.lastUpdatedText ? data.lastUpdatedText : '');
+        if (!response.ok || !data || data.ok !== true) {
+          showError(data && data.lastUpdatedText ? data.lastUpdatedText : '',
+            diagnosticText(response.status, data));
           return;
         }
         try { localStorage.setItem(KEY_STORAGE, requestKey); } catch (_) {}
         document.getElementById('keyScreen').classList.remove('show');
         renderData(data);
       } catch (_) {
-        if (familyKey === requestKey) showError('');
+        if (familyKey === requestKey) showError('',
+          controller.signal.aborted ? '連線逾時 · FETCH_TIMEOUT' : '網路連線失敗 · FETCH_FAILED');
       } finally {
         clearTimeout(timeout);
         busy = false;
@@ -519,12 +528,26 @@
       sprite.textContent = '🐺';
     }
 
-    function showError(time) {
+    // 只顯示短錯誤代碼，不顯示通行碼、帳密、內部網址或案件資料。
+    function diagnosticText(status, data) {
+      const parts = ['HTTP ' + (Number.isInteger(status) ? status : '未知')];
+      const stage = data && typeof data.stage === 'string' && /^[a-zA-Z0-9_-]{1,30}$/.test(data.stage) ? data.stage : '';
+      const error = data && typeof data.error === 'string' && /^[A-Z0-9_]{1,64}$/.test(data.error) ? data.error : 'INVALID_RESPONSE';
+      if (stage) parts.push(stage);
+      parts.push(error);
+      if (data && Number.isInteger(data.httpStatus) && data.httpStatus >= 100 && data.httpStatus <= 599) {
+        parts.push('來源 HTTP ' + data.httpStatus);
+      }
+      return parts.join(' · ');
+    }
+    function showError(time, diagnostic = '') {
       setLoading(false);
       document.getElementById('dashboard').style.display = 'none';
       document.getElementById('keyScreen').classList.remove('show');
       document.getElementById('errorScreen').classList.add('show');
       setText('errorUpdated', time ? (/^\d{2}:\d{2}$/.test(time) ? '最後嘗試 ' + time : time) : '點「再試一次」重新連線');
+      setText('errorDiagnostic', diagnostic ? '診斷：' + diagnostic : '');
+      document.getElementById('errorDiagnostic').hidden = !diagnostic;
     }
 
     function setLoading(value) {
